@@ -1,0 +1,51 @@
+name: EVA synthetic runner smoke
+on:
+  push:
+    branches: [eva-infra-acceptance]
+    paths:
+      - .github/workflows/eva-synthetic-runner.yml
+permissions:
+  contents: read
+concurrency:
+  group: eva-synthetic-runner-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: qa/runner-smoke
+    steps:
+      - name: Checkout synthetic fixture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install locked dependencies
+        id: deps
+        run: |
+          node -e 'if (Number(process.versions.node.split(".")[0]) !== 24) process.exit(1)'
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Two clean Testcontainers cycles
+        run: |
+          docker info --format '{{.ServerVersion}}'
+          docker pull postgres:16-alpine
+          docker image inspect postgres:16-alpine --format '{{json .RepoDigests}}'
+          node postgres.mjs
+      - name: Install official Chromium payload
+        id: chromium
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Three browser cases and trace checksums
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: |
+          node browser.mjs
+          shopt -s nullglob
+          traces=(trace-*.zip)
+          test "${#traces[@]}" -eq 3
+          sha256sum "${traces[@]}"
